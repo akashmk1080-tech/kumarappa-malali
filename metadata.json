@@ -1,0 +1,8 @@
+{
+  "name": "Astrologer Kumarappa | Vedic Astrology & Vastu Shastra",
+  "description": "Official website of Astrologer Kumarappa in Malali (577515). Consult for Palmistry, Numerology, Dosha Nivarane, Aaya Calculation, and Complete Problem Resolution. Call +91 8105429809.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
