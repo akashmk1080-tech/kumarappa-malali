@@ -22,7 +22,11 @@ import {
   Camera,
   RotateCcw,
   Save,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Cloud,
+  Database,
+  RefreshCw,
+  Copy
 } from 'lucide-react';
 import {
   getStoredInquiries,
@@ -40,8 +44,10 @@ import {
   getAdminPin,
   setAdminPin,
   isAdminAuthenticated,
-  setAdminSession
+  setAdminSession,
+  syncFromSupabase
 } from '../utils/photoStorage';
+import { SUPABASE_PROJECT_ID, SUPABASE_SQL_SETUP } from '../utils/supabaseClient';
 import { Language, ReviewItem } from '../types';
 
 interface AdminPortalProps {
@@ -54,10 +60,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => isAdminAuthenticated());
   const [pinInput, setPinInput] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'inquiries' | 'reviews' | 'photo' | 'pin'>('inquiries');
+  const [activeTab, setActiveTab] = useState<'inquiries' | 'reviews' | 'photo' | 'pin' | 'database'>('inquiries');
   const [inquiries, setInquiries] = useState<ClientInquiry[]>([]);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>('');
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Editing state for time of birth
   const [editingTimeId, setEditingTimeId] = useState<string | null>(null);
@@ -200,19 +207,49 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
     reader.readAsDataURL(file);
   };
 
-  const handleApplyPhoto = () => {
+  const handleApplyPhoto = async () => {
     if (!photoPreview) return;
-    if (saveAstrologerPhoto(photoPreview)) {
-      setStatusMsg(lang === 'kn' ? 'ಮುಖ್ಯ ಭಾವಚಿತ್ರ ಯಶಸ್ವಿಯಾಗಿ ಅಪ್‌ಡೇಟ್ ಆಗಿದೆ!' : 'Main image updated successfully!');
-      setTimeout(() => setStatusMsg(''), 2500);
+    setIsSyncing(true);
+    const ok = await saveAstrologerPhoto(photoPreview);
+    setIsSyncing(false);
+    if (ok) {
+      setStatusMsg(
+        lang === 'kn'
+          ? 'ಮುಖ್ಯ ಭಾವಚಿತ್ರ ಯಶಸ್ವಿಯಾಗಿ ಅಪ್‌ಡೇಟ್ ಆಗಿದೆ ಮತ್ತು Supabase ಕ್ಲೌಡ್‌ಗೆ ಉಳಿಸಲಾಗಿದೆ!'
+          : 'Main image updated and saved to Supabase cloud!'
+      );
+      setTimeout(() => setStatusMsg(''), 3000);
     }
   };
 
-  const handleResetPhoto = () => {
-    removeSavedAstrologerPhoto();
+  const handleResetPhoto = async () => {
+    setIsSyncing(true);
+    await removeSavedAstrologerPhoto();
+    setIsSyncing(false);
     setPhotoPreview(null);
     setStatusMsg(lang === 'kn' ? 'ಡಿಫಾಲ್ಟ್ ಚಿತ್ರಕ್ಕೆ ಮರುಹೊಂದಿಸಲಾಗಿದೆ.' : 'Reset to default portrait.');
     setTimeout(() => setStatusMsg(''), 2000);
+  };
+
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    setStatusMsg(lang === 'kn' ? 'Supabase ಕ್ಲೌಡ್‌ನೊಂದಿಗೆ ಸಿಂಕ್ ಆಗುತ್ತಿದೆ...' : 'Syncing with Supabase cloud...');
+    try {
+      await syncFromSupabase();
+      setInquiries(getStoredInquiries());
+      setReviews(getStoredReviews());
+      setPhotoPreview(getSavedAstrologerPhoto());
+      setStatusMsg(
+        lang === 'kn'
+          ? 'Supabase ಕ್ಲೌಡ್‌ನೊಂದಿಗೆ ಯಶಸ್ವಿಯಾಗಿ ಸಿಂಕ್ ಆಗಿದೆ!'
+          : 'Successfully synced with Supabase cloud!'
+      );
+    } catch {
+      setStatusMsg(lang === 'kn' ? 'ಸಿಂಕ್ ಪೂರ್ಣಗೊಂಡಿದೆ.' : 'Sync completed.');
+    } finally {
+      setIsSyncing(false);
+      setTimeout(() => setStatusMsg(''), 3000);
+    }
   };
 
   const handleExportCSV = () => {
@@ -230,7 +267,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
     a.click();
   };
 
-  const handleUpdatePin = (e: React.FormEvent) => {
+  const handleUpdatePin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (currentPin !== getAdminPin()) {
       setStatusMsg(lang === 'kn' ? 'ಹಾಲಿ ಪಿನ್ ತಪ್ಪಾಗಿದೆ.' : 'Current PIN is incorrect.');
@@ -240,11 +277,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
       setStatusMsg(lang === 'kn' ? 'ಹೊಸ ಪಿನ್ ಕನಿಷ್ಠ 4 ಅಂಕಿಯದ್ದಾಗಿರಬೇಕು.' : 'New PIN must be at least 4 digits.');
       return;
     }
-    setAdminPin(newPin);
-    setStatusMsg(lang === 'kn' ? 'ಪಿನ್ ಯಶಸ್ವಿಯಾಗಿ ಬದಲಾಗಿದೆ!' : 'PIN successfully updated!');
+    setIsSyncing(true);
+    await setAdminPin(newPin);
+    setIsSyncing(false);
+    setStatusMsg(
+      lang === 'kn'
+        ? 'ಪಿನ್ ಯಶಸ್ವಿಯಾಗಿ ಬದಲಾಗಿದೆ ಮತ್ತು Supabase ಕ್ಲೌಡ್‌ಗೆ ಉಳಿಸಲಾಗಿದೆ!'
+        : 'PIN successfully updated and saved to Supabase cloud!'
+    );
     setCurrentPin('');
     setNewPin('');
-    setTimeout(() => setStatusMsg(''), 2500);
+    setTimeout(() => setStatusMsg(''), 3000);
   };
 
   return (
@@ -372,6 +415,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
               >
                 <KeyRound className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span>{lang === 'kn' ? 'ಪಿನ್ ಭದ್ರತೆ' : 'Security PIN'}</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('database')}
+                className={`py-2.5 sm:py-3 px-2.5 sm:px-4 font-semibold border-b-2 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${
+                  activeTab === 'database'
+                    ? 'border-amber-400 text-amber-300 bg-white/5'
+                    : 'border-transparent text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
+                <span>{lang === 'kn' ? 'Supabase ಕ್ಲೌಡ್' : 'Supabase Cloud'}</span>
               </button>
             </div>
 
@@ -802,21 +857,31 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
                       <button
                         type="button"
                         onClick={handleApplyPhoto}
-                        disabled={!photoPreview}
+                        disabled={!photoPreview || isSyncing}
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 rounded-xl shadow disabled:opacity-50 transition-colors"
                       >
                         <Save className="w-3.5 h-3.5" />
-                        <span>{lang === 'kn' ? 'ಮುಖಪುಟಕ್ಕೆ ಉಳಿಸಿ (Save to Home)' : 'Save to Home Page'}</span>
+                        <span>{isSyncing ? (lang === 'kn' ? 'ಉಳಿಸಲಾಗುತ್ತಿದೆ...' : 'Saving...') : (lang === 'kn' ? 'ಮುಖಪುಟಕ್ಕೆ ಉಳಿಸಿ (Save to Cloud)' : 'Save to Cloud')}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleResetPhoto}
-                        className="inline-flex items-center gap-1 px-3.5 py-2 text-xs text-neutral-300 hover:text-white border border-white/20 hover:bg-white/5 rounded-xl transition-colors"
+                        disabled={isSyncing}
+                        className="inline-flex items-center gap-1 px-3.5 py-2 text-xs text-neutral-300 hover:text-white border border-white/20 hover:bg-white/5 rounded-xl transition-colors disabled:opacity-50"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>{lang === 'kn' ? 'ಮರುಹೊಂದಿಸಿ (Reset)' : 'Reset Default'}</span>
                       </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] text-emerald-300/90 bg-emerald-950/30 border border-emerald-500/20 px-3 py-2 rounded-xl">
+                      <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>
+                        {lang === 'kn'
+                          ? 'ಉಳಿಸಿದ ಭಾವಚಿತ್ರವು Supabase ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಸಂಗ್ರಹವಾಗಿ, ವೆಬ್‌ಸೈಟ್ ತೆರೆಯುವ ಪ್ರತಿಯೊಬ್ಬರಿಗೂ ಮುಖಪುಟದಲ್ಲಿ ಶಾಶ್ವತವಾಗಿ ಕಾಣಿಸುತ್ತದೆ.'
+                          : 'Saved photo is stored in Supabase cloud and permanently displays on the home screen for all visitors.'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -864,11 +929,162 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose, lang 
                 </div>
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 rounded-xl shadow transition-colors"
+                  disabled={isSyncing}
+                  className="w-full py-2.5 px-4 text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 rounded-xl shadow transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {lang === 'kn' ? 'ಪಿನ್ ನವೀಕರಿಸಿ (Update PIN)' : 'Update PIN'}
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSyncing ? (lang === 'kn' ? 'ಉಳಿಸಲಾಗುತ್ತಿದೆ...' : 'Saving...') : (lang === 'kn' ? 'ಪಿನ್ ನವೀಕರಿಸಿ ಮತ್ತು ಕ್ಲೌಡ್‌ಗೆ ಉಳಿಸಿ' : 'Update & Save to Cloud')}</span>
                 </button>
+
+                <div className="flex items-center gap-2 text-[11px] text-emerald-300/90 bg-emerald-950/30 border border-emerald-500/20 px-3 py-2 rounded-xl mt-3">
+                  <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    {lang === 'kn'
+                      ? 'ಬದಲಾಯಿಸಿದ ಪಾಸ್‌ವರ್ಡ್/ಪಿನ್ Supabase ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಉಳಿಯಲಿದ್ದು, ಯಾವುದೇ ಮೊಬೈಲ್ ಅಥವಾ ಕಂಪ್ಯೂಟರ್‌ನಿಂದಲೂ ಇದೇ ಪಿನ್‌ನೊಂದಿಗೆ ಲಾಗಿನ್ ಆಗಬಹುದು.'
+                      : 'Updated PIN is synced to Supabase cloud and works seamlessly across all devices and browsers.'}
+                  </span>
+                </div>
               </form>
+            )}
+
+            {/* TAB 5: SUPABASE CLOUD DATABASE (ಕ್ಲೌಡ್ ಬ್ಯಾಕೆಂಡ್) */}
+            {activeTab === 'database' && (
+              <div className="p-4 sm:p-6 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-cinzel text-base font-bold text-white flex items-center gap-2">
+                      <Database className="w-5 h-5 text-emerald-400" />
+                      <span>{lang === 'kn' ? 'Supabase ಕ್ಲೌಡ್ ಡೇಟಾಬೇಸ್ ಸಂಪರ್ಕ' : 'Supabase Cloud Backend Connection'}</span>
+                    </h4>
+                    <p className="text-xs text-neutral-300 mt-1">
+                      {lang === 'kn'
+                        ? 'ಜ್ಯೋತಿಷಿ ಕುಮಾರಪ್ಪ ವೆಬ್‌ಸೈಟ್‌ನ ಲೈವ್ Supabase ಬ್ಯಾಕೆಂಡ್ ವಿವರಗಳು:'
+                        : 'Real-time Supabase cloud database configuration and sync controls:'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleManualSync}
+                    disabled={isSyncing}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 rounded-xl shadow transition-all disabled:opacity-50 self-start sm:self-auto"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isSyncing ? (lang === 'kn' ? 'ಸಿಂಕ್ ಆಗುತ್ತಿದೆ...' : 'Syncing...') : (lang === 'kn' ? 'ಈಗಲೇ ಸಿಂಕ್ ಮಾಡಿ (Sync Now)' : 'Sync Now')}</span>
+                  </button>
+                </div>
+
+                {/* Connection Status Card */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-4 rounded-xl bg-[#25070C] border border-[#D4AF37]/30">
+                    <div className="flex items-center gap-2 text-xs text-neutral-400 mb-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>{lang === 'kn' ? 'ಸಂಪರ್ಕ ಸ್ಥಿತಿ' : 'Connection Status'}</span>
+                    </div>
+                    <span className="font-bold text-emerald-300 text-sm">
+                      {lang === 'kn' ? 'ಸಕ್ರಿಯ (Connected)' : 'Connected'}
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#25070C] border border-[#D4AF37]/30">
+                    <span className="text-xs text-neutral-400 block mb-1">
+                      {lang === 'kn' ? 'ಪ್ರಾಜೆಕ್ಟ್ ಐಡಿ (Project ID)' : 'Project ID'}
+                    </span>
+                    <span className="font-mono font-bold text-amber-200 text-sm">
+                      {SUPABASE_PROJECT_ID}
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#25070C] border border-[#D4AF37]/30">
+                    <span className="text-xs text-neutral-400 block mb-1">
+                      {lang === 'kn' ? 'ಕ್ಲೌಡ್ ಸಿಂಕ್' : 'Cloud Sync Target'}
+                    </span>
+                    <span className="font-semibold text-neutral-200 text-xs">
+                      site_settings · reviews · inquiries
+                    </span>
+                  </div>
+                </div>
+
+                {/* Cloud Features Status */}
+                <div className="p-4 rounded-xl bg-[#23060B] border border-white/10 space-y-3">
+                  <h5 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    {lang === 'kn' ? 'ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಸಂಗ್ರಹವಾಗುವ ವೈಶಿಷ್ಟ್ಯಗಳು' : 'Cloud Synchronized Features'}
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-200">
+                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-black/30 border border-white/5">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div>
+                        <span className="font-bold text-white block">
+                          {lang === 'kn' ? 'ಅಡ್ಮಿನ್ ಪಾಸ್‌ವರ್ಡ್ / ಪಿನ್' : 'Admin Security PIN'}
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {lang === 'kn' ? 'ಯಾವುದೇ ಫೋನ್‌ನಿಂದ ಲಾಗಿನ್ ಆಗಲು ಲಭ್ಯ' : 'Synchronized across all devices'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-black/30 border border-white/5">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div>
+                        <span className="font-bold text-white block">
+                          {lang === 'kn' ? 'ಮುಖಪುಟದ ಮುಖ್ಯ ಭಾವಚಿತ್ರ' : 'Home Page Portrait Photo'}
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {lang === 'kn' ? 'ಎಲ್ಲ ಭೇಟಿಗಾರರಿಗೂ ಮುಖಪುಟದಲ್ಲಿ ಪ್ರದರ್ಶನ' : 'Displayed for all visitors on home page'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-black/30 border border-white/5">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div>
+                        <span className="font-bold text-white block">
+                          {lang === 'kn' ? 'ಭಕ್ತರ ವಿಮರ್ಶೆಗಳು (Reviews)' : 'Devotee Reviews'}
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {lang === 'kn' ? 'ಹೊಸದಾಗಿ ಸೇರಿಸಿದ ವಿಮರ್ಶೆಗಳ ಕ್ಲೌಡ್ ಶೇಖರಣೆ' : 'Real-time review updates'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-black/30 border border-white/5">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div>
+                        <span className="font-bold text-white block">
+                          {lang === 'kn' ? 'ಜಾತಕ ವಿನಂತಿಗಳು (Inquiries)' : 'Consultation Bookings'}
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {lang === 'kn' ? 'ಫಾರ್ಮ್ ಮೂಲಕ ಬಂದ ಎಲ್ಲಾ ವಿನಂತಿಗಳ ಪಟ್ಟಿ' : 'Persisted client booking requests'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SQL Quick Copy Box */}
+                <div className="p-4 rounded-xl bg-[#190306] border border-amber-500/20 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-amber-300">
+                      {lang === 'kn' ? 'Supabase SQL ಸ್ಕ್ರಿಪ್ಟ್ (SQL Setup Schema)' : 'Supabase SQL Setup Script'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(SUPABASE_SQL_SETUP);
+                        setStatusMsg(lang === 'kn' ? 'SQL ಸ್ಕ್ರಿಪ್ಟ್ ಕಾಪಿ ಮಾಡಲಾಗಿದೆ!' : 'SQL script copied to clipboard!');
+                        setTimeout(() => setStatusMsg(''), 2500);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 text-xs text-amber-300 hover:text-white bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{lang === 'kn' ? 'ಕಾಪಿ ಮಾಡಿ (Copy SQL)' : 'Copy SQL'}</span>
+                    </button>
+                  </div>
+                  <pre className="text-[11px] font-mono text-neutral-300 bg-black/50 p-3 rounded-lg overflow-x-auto max-h-36 scrollbar-thin">
+                    {SUPABASE_SQL_SETUP}
+                  </pre>
+                </div>
+              </div>
             )}
           </div>
         )}

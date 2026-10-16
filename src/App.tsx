@@ -9,6 +9,7 @@ import { LocationContactSection } from './components/LocationContactSection';
 import { Footer } from './components/Footer';
 import { AdminPortal } from './components/AdminPortal';
 import { Language } from './types';
+import { syncFromSupabase } from './utils/photoStorage';
 
 export default function App() {
   const [language, setLanguage] = useState<Language>(() => {
@@ -19,6 +20,13 @@ export default function App() {
       return 'kn';
     }
   });
+
+  // Background sync with Supabase on mount
+  useEffect(() => {
+    syncFromSupabase().catch((err) => {
+      console.warn('Initial Supabase sync fallback:', err);
+    });
+  }, []);
 
   const [isAdminPortalOpen, setIsAdminPortalOpen] = useState<boolean>(false);
   const [prefilledService, setPrefilledService] = useState<string>('');
